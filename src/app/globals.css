@@ -565,6 +565,21 @@ body {
 /* Smooth scroll for page sections */
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+#home,
+#lab,
+#about,
+#projects,
+#contact {
+  scroll-margin-top: 5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }
 
 /* Section styling */
