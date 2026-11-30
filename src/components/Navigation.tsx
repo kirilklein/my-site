@@ -6,7 +6,6 @@ const navItems = [
   { label: "home", href: "#home" },
   { label: "about", href: "#about" },
   { label: "projects", href: "#projects" },
-  { label: "lab", href: "#lab" },
   { label: "contact", href: "#contact" },
 ];
 
@@ -19,7 +18,7 @@ export default function Navigation() {
       setIsScrolled(window.scrollY > 50);
 
       // Determine active section
-      const sections = ["contact", "lab", "projects", "about"];
+      const sections = ["contact", "projects", "about"];
       for (const section of sections) {
         const element = document.getElementById(section);
         if (element) {

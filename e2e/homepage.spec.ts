@@ -16,7 +16,7 @@ test.describe("Homepage", () => {
     await page.goto("/");
 
     await expect(page.getByRole("link", { name: "View Projects" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Enter Lab" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Get In Touch" })).toBeVisible();
   });
 
   test("hero proof links are visible", async ({ page }) => {
@@ -26,28 +26,6 @@ test.describe("Homepage", () => {
       page.getByRole("link", { name: "CORE-BEHRT (PMLR 2024)" })
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "CV", exact: true })).toBeVisible();
-  });
-
-  test("CRT monitor is visible in lab section", async ({ page }) => {
-    await page.goto("/");
-
-    // Scroll to lab section
-    await page.getByRole("link", { name: "lab", exact: true }).click();
-    await expect(page.locator(".crt-monitor")).toBeVisible();
-    await expect(page.locator(".crt-glass")).toBeVisible();
-  });
-
-  test("CRT monitor starts in standby and powers on", async ({ page }) => {
-    await page.goto("/");
-
-    // Scroll to lab section — CRT should be visible in standby
-    await page.getByRole("link", { name: "lab", exact: true }).click();
-    await expect(page.locator(".crt-glass")).toBeVisible();
-
-    // In standby, the power LED should have the standby class
-    await expect(page.locator(".power-led.led-standby")).toBeVisible({
-      timeout: 5000,
-    });
   });
 
   test("projects section shows selected work", async ({ page }) => {
@@ -67,7 +45,6 @@ test.describe("Navigation", () => {
     await expect(page.getByRole("link", { name: "home" })).toBeVisible();
     await expect(page.getByRole("link", { name: "about" })).toBeVisible();
     await expect(page.getByRole("link", { name: "projects", exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "lab", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "contact" })).toBeVisible();
   });
 

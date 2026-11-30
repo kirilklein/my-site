@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import HeroSection from "@/components/HeroSection";
-import LabSection from "@/components/LabSection";
 import AboutSection from "@/components/AboutSection";
 import ProjectsSection from "@/components/ProjectsSection";
 import ContactSection from "@/components/ContactSection";
@@ -22,8 +21,6 @@ export default function Home() {
       <AboutSection />
 
       <ProjectsSection />
-
-      <LabSection />
 
       <ContactSection />
     </div>

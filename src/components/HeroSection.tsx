@@ -98,8 +98,8 @@ export default function HeroSection() {
           <a href="#projects" className="hero-cta">
             View Projects
           </a>
-          <a href="#lab" className="hero-cta-secondary">
-            Enter Lab
+          <a href="#contact" className="hero-cta-secondary">
+            Get In Touch
           </a>
         </div>
       </div>
