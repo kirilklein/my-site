@@ -1,246 +1,413 @@
 "use client";
 
-import { useRef, useMemo } from "react";
+import React, { useMemo, useRef } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+
+type Vec3 = [number, number, number];
 
 interface NetworkConfig {
   layers: number[];
   layerSpacing: number;
-  nodeSpacing: number;
+  baseRadius: number;
+  radiusGrowth: number;
+  jitter: number;
+  connectionsPerNode: number;
+  nodeBaseScale: number;
+  maxPulses: number;
 }
 
 const config: NetworkConfig = {
   layers: [4, 6, 8, 6, 4, 2],
-  layerSpacing: 1.8,
-  nodeSpacing: 0.7,
+  layerSpacing: 1.7,
+  baseRadius: 0.65,
+  radiusGrowth: 0.14,
+  jitter: 0.12,
+  connectionsPerNode: 3,
+  nodeBaseScale: 0.06,
+  maxPulses: 140,
 };
 
-function Node({ position, delay }: { position: [number, number, number]; delay: number }) {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const initialScale = useRef(0);
-  const appeared = useRef(false);
-
-  useFrame((state) => {
-    if (!meshRef.current) return;
-
-    const time = state.clock.elapsedTime;
-
-    // Delayed appearance
-    if (time > delay && !appeared.current) {
-      appeared.current = true;
-    }
-
-    if (appeared.current) {
-      // Animate scale in
-      initialScale.current = Math.min(initialScale.current + 0.05, 1);
-
-      // Subtle pulse
-      const pulse = 1 + Math.sin(time * 2 + delay * 10) * 0.1;
-      meshRef.current.scale.setScalar(initialScale.current * pulse * 0.12);
-    }
-  });
-
-  return (
-    <mesh ref={meshRef} position={position}>
-      <sphereGeometry args={[1, 16, 16]} />
-      <meshBasicMaterial color="#00ff00" transparent opacity={0.9} />
-    </mesh>
-  );
+function smoothstep(edge0: number, edge1: number, x: number) {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
-function Connections({ nodes }: { nodes: [number, number, number][][] }) {
-  const linesRef = useRef<THREE.LineSegments>(null);
+function makeRadialTexture(size = 128) {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
 
-  const geometry = useMemo(() => {
-    const positions: number[] = [];
-
-    // Connect nodes between adjacent layers
-    for (let layer = 0; layer < nodes.length - 1; layer++) {
-      const currentLayer = nodes[layer];
-      const nextLayer = nodes[layer + 1];
-
-      for (const currentNode of currentLayer) {
-        for (const nextNode of nextLayer) {
-          positions.push(...currentNode, ...nextNode);
-        }
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    return geo;
-  }, [nodes]);
-
-  useFrame((state) => {
-    if (!linesRef.current) return;
-    const material = linesRef.current.material as THREE.LineBasicMaterial;
-
-    // Fade in effect
-    const time = state.clock.elapsedTime;
-    material.opacity = Math.min(time * 0.3, 0.15);
-  });
-
-  return (
-    <lineSegments ref={linesRef} geometry={geometry}>
-      <lineBasicMaterial color="#00ff00" transparent opacity={0} />
-    </lineSegments>
+  const g = ctx.createRadialGradient(
+    size / 2,
+    size / 2,
+    0,
+    size / 2,
+    size / 2,
+    size / 2
   );
+  g.addColorStop(0.0, "rgba(255,255,255,1)");
+  g.addColorStop(0.2, "rgba(180,255,255,0.9)");
+  g.addColorStop(0.5, "rgba(0,255,220,0.35)");
+  g.addColorStop(1.0, "rgba(0,0,0,0)");
+
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
 }
 
-function Signal({ nodes, speed = 0.8 }: { nodes: [number, number, number][][]; speed?: number }) {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const pathIndex = useRef(0);
-  const progress = useRef(0);
-  const currentPath = useRef<{ from: [number, number, number]; to: [number, number, number] } | null>(null);
-
-  // Generate random paths through the network
-  const paths = useMemo(() => {
-    const allPaths: { from: [number, number, number]; to: [number, number, number] }[] = [];
-
-    for (let layer = 0; layer < nodes.length - 1; layer++) {
-      const currentLayer = nodes[layer];
-      const nextLayer = nodes[layer + 1];
-
-      // Pick random connections
-      const fromIdx = Math.floor(Math.random() * currentLayer.length);
-      const toIdx = Math.floor(Math.random() * nextLayer.length);
-
-      allPaths.push({
-        from: currentLayer[fromIdx],
-        to: nextLayer[toIdx],
-      });
-    }
-
-    return allPaths;
-  }, [nodes]);
-
-  useFrame((state, delta) => {
-    if (!meshRef.current || paths.length === 0) return;
-
-    const time = state.clock.elapsedTime;
-
-    // Wait before starting
-    if (time < 1.5) {
-      meshRef.current.visible = false;
-      return;
-    }
-
-    meshRef.current.visible = true;
-
-    // Get current path segment
-    if (!currentPath.current) {
-      currentPath.current = paths[pathIndex.current];
-    }
-
-    // Animate along path
-    progress.current += delta * speed;
-
-    if (progress.current >= 1) {
-      progress.current = 0;
-      pathIndex.current = (pathIndex.current + 1) % paths.length;
-
-      // Reset to beginning when we complete the network
-      if (pathIndex.current === 0) {
-        // Generate new random path
-        for (let i = 0; i < paths.length; i++) {
-          const layer = i;
-          const currentLayer = nodes[layer];
-          const nextLayer = nodes[layer + 1];
-          const fromIdx = Math.floor(Math.random() * currentLayer.length);
-          const toIdx = Math.floor(Math.random() * nextLayer.length);
-          paths[i] = { from: currentLayer[fromIdx], to: nextLayer[toIdx] };
-        }
-      }
-
-      currentPath.current = paths[pathIndex.current];
-    }
-
-    // Interpolate position
-    const from = currentPath.current.from;
-    const to = currentPath.current.to;
-
-    meshRef.current.position.x = from[0] + (to[0] - from[0]) * progress.current;
-    meshRef.current.position.y = from[1] + (to[1] - from[1]) * progress.current;
-    meshRef.current.position.z = from[2] + (to[2] - from[2]) * progress.current;
-
-    // Pulse effect
-    const pulse = 1 + Math.sin(time * 10) * 0.3;
-    meshRef.current.scale.setScalar(0.15 * pulse);
-  });
-
-  return (
-    <mesh ref={meshRef}>
-      <sphereGeometry args={[1, 12, 12]} />
-      <meshBasicMaterial color="#00ffff" transparent opacity={0.9} />
-    </mesh>
-  );
-}
+type Edge = { a: number; b: number };
+type Pulse = { edgeIdx: number; t: number; speed: number };
 
 function NetworkScene() {
   const groupRef = useRef<THREE.Group>(null);
 
-  // Generate node positions
-  const nodes = useMemo(() => {
-    const nodePositions: [number, number, number][][] = [];
+  const nodesMeshRef = useRef<THREE.InstancedMesh>(null);
+  const halosMeshRef = useRef<THREE.InstancedMesh>(null);
+  const linesRef = useRef<THREE.LineSegments>(null);
+
+  const pulsesPointsRef = useRef<THREE.Points>(null);
+  const pulseSpawnAcc = useRef(0);
+
+  const tex = useMemo(() => makeRadialTexture(128), []);
+
+  const {
+    nodePositions,
+    appearAt,
+    edges,
+    outEdges,
+    edgePositions,
+    pulsePositions,
+    activation,
+  } = useMemo(() => {
+    // Node positions in true 3D: each layer is a ring in YZ plane
+    const nodePositions: THREE.Vector3[] = [];
+    const appearAt: number[] = []; // for smooth entrance
+    const layerNodeIndices: number[][] = [];
+
     const totalWidth = (config.layers.length - 1) * config.layerSpacing;
     const startX = -totalWidth / 2;
 
-    config.layers.forEach((nodeCount, layerIndex) => {
-      const layerNodes: [number, number, number][] = [];
-      const x = startX + layerIndex * config.layerSpacing;
-      const totalHeight = (nodeCount - 1) * config.nodeSpacing;
-      const startY = -totalHeight / 2;
+    let idx = 0;
+    for (let li = 0; li < config.layers.length; li++) {
+      const count = config.layers[li];
+      const x = startX + li * config.layerSpacing;
 
-      for (let i = 0; i < nodeCount; i++) {
-        const y = startY + i * config.nodeSpacing;
-        layerNodes.push([x, y, 0]);
+      const radius = config.baseRadius + li * config.radiusGrowth;
+      const indices: number[] = [];
+
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+
+        // Ring in YZ plane
+        const y = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+
+        // Jitter for a more organic look
+        const jy = (Math.random() * 2 - 1) * config.jitter;
+        const jz = (Math.random() * 2 - 1) * config.jitter;
+
+        nodePositions.push(new THREE.Vector3(x, y + jy, z + jz));
+        appearAt.push(li * 0.18 + i * 0.04); // stagger
+        indices.push(idx++);
       }
 
-      nodePositions.push(layerNodes);
+      layerNodeIndices.push(indices);
+    }
+
+    // Edges: connect to a few random nodes in the next layer
+    const edges: Edge[] = [];
+    const outEdges: number[][] = Array.from({ length: nodePositions.length }, () => []);
+
+    for (let li = 0; li < layerNodeIndices.length - 1; li++) {
+      const from = layerNodeIndices[li];
+      const to = layerNodeIndices[li + 1];
+
+      for (const a of from) {
+        for (let k = 0; k < config.connectionsPerNode; k++) {
+          const b = to[Math.floor(Math.random() * to.length)];
+          const edgeIdx = edges.length;
+          edges.push({ a, b });
+          outEdges[a].push(edgeIdx);
+        }
+      }
+    }
+
+    // LineSegments geometry positions
+    const edgePositions = new Float32Array(edges.length * 2 * 3);
+    edges.forEach((e, i) => {
+      const A = nodePositions[e.a];
+      const B = nodePositions[e.b];
+      const o = i * 6;
+      edgePositions[o + 0] = A.x;
+      edgePositions[o + 1] = A.y;
+      edgePositions[o + 2] = A.z;
+      edgePositions[o + 3] = B.x;
+      edgePositions[o + 4] = B.y;
+      edgePositions[o + 5] = B.z;
     });
 
-    return nodePositions;
+    // Pulse particles
+    const pulsePositions = new Float32Array(config.maxPulses * 3);
+    for (let i = 0; i < pulsePositions.length; i++) pulsePositions[i] = 9999; // offscreen
+
+    // Activation per node
+    const activation = new Float32Array(nodePositions.length);
+
+    return {
+      nodePositions,
+      appearAt,
+      edges,
+      outEdges,
+      edgePositions,
+      pulsePositions,
+      activation,
+    };
   }, []);
 
-  // Rotate the network slowly
-  useFrame((state) => {
-    if (!groupRef.current) return;
-    groupRef.current.rotation.y = Math.sin(state.clock.elapsedTime * 0.3) * 0.3;
-    groupRef.current.rotation.x = Math.sin(state.clock.elapsedTime * 0.2) * 0.1;
+  // Instancing helpers
+  const tmpObj = useMemo(() => new THREE.Object3D(), []);
+  const baseColor = useMemo(() => new THREE.Color("#00ff88"), []);
+  const hotColor = useMemo(() => new THREE.Color("#66ffff"), []);
+  const tmpColor = useMemo(() => new THREE.Color(), []);
+
+  // Pulses state
+  const pulsesRef = useRef<Pulse[]>([]);
+
+  function spawnPulseFromNode(nodeIdx: number) {
+    const outs = outEdges[nodeIdx];
+    if (!outs || outs.length === 0) return;
+
+    const edgeIdx = outs[Math.floor(Math.random() * outs.length)];
+    pulsesRef.current.push({
+      edgeIdx,
+      t: 0,
+      speed: THREE.MathUtils.randFloat(0.8, 1.6),
+    });
+
+    // kick activation
+    activation[nodeIdx] = Math.min(1, activation[nodeIdx] + 0.9);
+  }
+
+  useFrame((state, delta) => {
+    const t = state.clock.elapsedTime;
+
+    // Rotate the whole network (more “3D float”)
+    if (groupRef.current) {
+      groupRef.current.rotation.y = t * 0.22;
+      groupRef.current.rotation.x = Math.sin(t * 0.25) * 0.18;
+      groupRef.current.rotation.z = Math.sin(t * 0.18) * 0.08;
+    }
+
+    // Fade in lines
+    if (linesRef.current) {
+      const mat = linesRef.current.material as THREE.LineBasicMaterial;
+      mat.opacity = THREE.MathUtils.clamp(t * 0.15, 0, 0.25);
+    }
+
+    // Spawn pulses continuously after a short delay
+    if (t > 0.8) {
+      pulseSpawnAcc.current += delta * 4.5; // pulses/sec baseline
+      while (pulseSpawnAcc.current >= 1) {
+        pulseSpawnAcc.current -= 1;
+        // start from layer 0 nodes (indices: 0..layers[0]-1)
+        const startIdx = Math.floor(Math.random() * config.layers[0]);
+        spawnPulseFromNode(startIdx);
+      }
+    }
+
+    // Decay activation
+    for (let i = 0; i < activation.length; i++) {
+      activation[i] *= 0.92;
+    }
+
+    // Update node instances (scale + color + smooth appear)
+    const nodesMesh = nodesMeshRef.current;
+    const halosMesh = halosMeshRef.current;
+
+    if (nodesMesh && halosMesh) {
+      for (let i = 0; i < nodePositions.length; i++) {
+        const appear = smoothstep(appearAt[i], appearAt[i] + 0.55, t);
+        const act = activation[i];
+
+        // Base scale + activation pulse
+        const wobble = 1 + Math.sin(t * 4 + i * 0.7) * 0.04;
+        const scale = config.nodeBaseScale * appear * wobble * (1 + act * 0.65);
+
+        tmpObj.position.copy(nodePositions[i]);
+        tmpObj.scale.setScalar(scale);
+        tmpObj.rotation.set(0, 0, 0);
+        tmpObj.updateMatrix();
+        nodesMesh.setMatrixAt(i, tmpObj.matrix);
+
+        // Node color leans toward cyan when activated
+        tmpColor.copy(baseColor).lerp(hotColor, act);
+        nodesMesh.setColorAt(i, tmpColor);
+
+        // Halo: bigger when activated (additive)
+        const haloScale = scale * (2.6 + act * 7.0);
+        tmpObj.scale.setScalar(haloScale);
+        tmpObj.updateMatrix();
+        halosMesh.setMatrixAt(i, tmpObj.matrix);
+
+        // Halo color also shifts
+        tmpColor.copy(hotColor).lerp(baseColor, 0.35);
+        halosMesh.setColorAt(i, tmpColor);
+      }
+
+      nodesMesh.instanceMatrix.needsUpdate = true;
+      halosMesh.instanceMatrix.needsUpdate = true;
+      if (nodesMesh.instanceColor) nodesMesh.instanceColor.needsUpdate = true;
+      if (halosMesh.instanceColor) halosMesh.instanceColor.needsUpdate = true;
+    }
+
+    // Update pulses: move along edges, trigger activation at target, spawn onward pulses sometimes
+    const pulses = pulsesRef.current;
+    const max = config.maxPulses;
+
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const p = pulses[i];
+      p.t += delta * p.speed;
+
+      const e = edges[p.edgeIdx];
+      const A = nodePositions[e.a];
+      const B = nodePositions[e.b];
+
+      const x = THREE.MathUtils.lerp(A.x, B.x, p.t);
+      const y = THREE.MathUtils.lerp(A.y, B.y, p.t);
+      const z = THREE.MathUtils.lerp(A.z, B.z, p.t);
+
+      const o = i * 3;
+      if (o + 2 < pulsePositions.length) {
+        pulsePositions[o + 0] = x;
+        pulsePositions[o + 1] = y;
+        pulsePositions[o + 2] = z;
+      }
+
+      if (p.t >= 1) {
+        // Arrived: activate target
+        activation[e.b] = Math.min(1, activation[e.b] + 1.0);
+
+        // Spawn onward pulses with some probability (fan-out)
+        const outs = outEdges[e.b];
+        if (outs && outs.length > 0) {
+          const fan = Math.random() < 0.65 ? 2 : 1;
+          for (let k = 0; k < fan; k++) spawnPulseFromNode(e.b);
+        }
+
+        pulses.splice(i, 1);
+      }
+    }
+
+    // Cap pulses to prevent runaway
+    if (pulses.length > max) pulses.splice(0, pulses.length - max);
+
+    // Any unused pulse slots go offscreen
+    for (let i = pulses.length; i < max; i++) {
+      const o = i * 3;
+      pulsePositions[o + 0] = 9999;
+      pulsePositions[o + 1] = 9999;
+      pulsePositions[o + 2] = 9999;
+    }
+
+    // Push pulse positions into Points geometry
+    if (pulsesPointsRef.current) {
+      const geo = pulsesPointsRef.current.geometry as THREE.BufferGeometry;
+      const attr = geo.getAttribute("position") as THREE.BufferAttribute;
+      attr.needsUpdate = true;
+    }
   });
+
+  const lineGeometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(edgePositions, 3));
+    return geo;
+  }, [edgePositions]);
+
+  const pulsesGeometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pulsePositions, 3));
+    return geo;
+  }, [pulsePositions]);
 
   return (
     <group ref={groupRef}>
-      <Connections nodes={nodes} />
+      {/* Lights */}
+      <ambientLight intensity={0.6} />
+      <pointLight position={[6, 4, 8]} intensity={1.2} />
+      <pointLight position={[-6, -3, -6]} intensity={0.7} />
 
-      {nodes.map((layer, layerIndex) =>
-        layer.map((position, nodeIndex) => (
-          <Node
-            key={`${layerIndex}-${nodeIndex}`}
-            position={position}
-            delay={layerIndex * 0.15 + nodeIndex * 0.05}
-          />
-        ))
-      )}
+      {/* Connections */}
+      <lineSegments ref={linesRef} geometry={lineGeometry}>
+        <lineBasicMaterial
+          color="#66ffcc"
+          transparent
+          opacity={0}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </lineSegments>
 
-      <Signal nodes={nodes} speed={1.2} />
-      <Signal nodes={nodes} speed={0.9} />
-      <Signal nodes={nodes} speed={1.5} />
+      {/* Node halos (additive, instanced) */}
+      <instancedMesh ref={halosMeshRef} args={[undefined as any, undefined as any, nodePositions.length]}>
+        <sphereGeometry args={[1, 16, 16]} />
+        <meshBasicMaterial
+          color="#66ffff"
+          transparent
+          opacity={0.08}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </instancedMesh>
+
+      {/* Nodes (instanced) */}
+      <instancedMesh ref={nodesMeshRef} args={[undefined as any, undefined as any, nodePositions.length]}>
+        <sphereGeometry args={[1, 24, 24]} />
+        <meshStandardMaterial
+          color="#00ff88"
+          emissive="#00ff88"
+          emissiveIntensity={1.0}
+          roughness={0.25}
+          metalness={0.0}
+        />
+      </instancedMesh>
+
+      {/* Pulses as particles (Points) */}
+      <points ref={pulsesPointsRef} geometry={pulsesGeometry}>
+        <pointsMaterial
+          map={tex}
+          transparent
+          opacity={0.95}
+          size={0.18}
+          sizeAttenuation
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          color="#aaffff"
+        />
+      </points>
     </group>
   );
 }
 
-export default function NeuralNetwork3D() {
+export default function NeuralNetwork3DImproved() {
   return (
     <div className="neural-network-container">
       <Canvas
-        camera={{ position: [0, 0, 8], fov: 50 }}
+        camera={{ position: [0, 0, 6.8], fov: 50 }}
         style={{ background: "transparent" }}
         gl={{ alpha: true, antialias: true }}
+        dpr={[1, 2]}
       >
         <NetworkScene />
       </Canvas>
     </div>
   );
 }
+
